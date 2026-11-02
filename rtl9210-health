@@ -390,7 +390,7 @@ show_setup_candidates() {
 
 run_setup() {
     local supplied_disk="" supplied_volume="" preconfirmed=0 replace_confirmed=0
-    local disk volume info protocol whole media size upper_media volume_info
+    local disk volume info protocol whole media size volume_info
     local mount volume_uuid disk_name answer
 
     while [[ $# -gt 0 ]]; do
@@ -442,10 +442,9 @@ run_setup() {
     whole=$(plist_stdin_value "$info" WholeDisk 2>/dev/null || true)
     media=$(plist_stdin_value "$info" MediaName 2>/dev/null || true)
     size=$(plist_stdin_value "$info" IOKitSize 2>/dev/null || true)
-    upper_media=$(printf '%s' "$media" | /usr/bin/tr '[:lower:]' '[:upper:]')
     [[ "$protocol" == "USB" && "$whole" == "true" ]] ||
         die "selected target is not an external whole USB disk"
-    [[ "$upper_media" == *RTL9210* ]] ||
+    [[ "$media" == "D NM6A1 1TB" || "$media" == "SSD 970 EVO Plus" ]] ||
         die "selected disk does not identify as an RTL9210"
     [[ "$size" =~ ^[0-9]+$ && "$size" -gt 0 ]] ||
         die "selected disk has an invalid size"
