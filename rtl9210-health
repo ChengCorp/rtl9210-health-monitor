@@ -113,15 +113,30 @@ resolve_disk() {
     printf '%s\n' "${matches[0]}"
 }
 
+# An APFS volume must name a physical store on the disk (unchanged check).
+# A volume with no APFS store must be NTFS and a partition of the disk itself.
+volume_backed_by_disk() {
+    local info=$1 disk_name=$2 store fs_type parent device
+    if store=$(plist_stdin_value "$info" APFSPhysicalStores.0.APFSPhysicalStore \
+        2>/dev/null); then
+        [[ "$store" == "$disk_name"s* ]]
+        return
+    fi
+    fs_type=$(plist_stdin_value "$info" FilesystemType 2>/dev/null) || return 1
+    parent=$(plist_stdin_value "$info" ParentWholeDisk 2>/dev/null) || return 1
+    device=$(plist_stdin_value "$info" DeviceIdentifier 2>/dev/null) || return 1
+    [[ "$fs_type" == "ntfs" && "$parent" == "$disk_name" &&
+       "$device" =~ ^${disk_name}s[0-9]+$ ]]
+}
+
 mounted_volume_matches() {
-    local disk=$1 info mount store disk_name
+    local disk=$1 info mount disk_name
     info=$(/usr/sbin/diskutil info -plist "$EXPECTED_VOLUME_UUID" 2>/dev/null) ||
         return 1
     mount=$(plist_stdin_value "$info" MountPoint 2>/dev/null) || return 1
-    store=$(plist_stdin_value "$info" APFSPhysicalStores.0.APFSPhysicalStore \
-        2>/dev/null) || return 1
     disk_name=${disk#/dev/}
-    [[ "$mount" == "$EXPECTED_MOUNT" && "$store" == "$disk_name"s* ]]
+    [[ "$mount" == "$EXPECTED_MOUNT" ]] &&
+        volume_backed_by_disk "$info" "$disk_name"
 }
 
 verify_mounted_volume() {
@@ -197,17 +212,26 @@ run_as_root() {
 }
 
 show_status() {
-    local disk info used free latest_health tm_state
+    local disk info used free total usage_label latest_health tm_state
     disk=$(resolve_disk)
     verify_mounted_volume "$disk"
     info=$(/usr/sbin/diskutil info -plist "$EXPECTED_VOLUME_UUID")
-    used=$(plist_stdin_value "$info" CapacityInUse)
-    free=$(plist_stdin_value "$info" APFSContainerFree)
+    if free=$(plist_stdin_value "$info" APFSContainerFree 2>/dev/null); then
+        used=$(plist_stdin_value "$info" CapacityInUse)
+        usage_label='APFS used/free'
+    else
+        total=$(plist_stdin_value "$info" TotalSize)
+        free=$(plist_stdin_value "$info" FreeSpace)
+        [[ "$total" =~ ^[0-9]+$ && "$free" =~ ^[0-9]+$ && "$free" -le "$total" ]] ||
+            die "could not read volume capacity"
+        used=$(( total - free ))
+        usage_label='Volume used/free'
+    fi
 
     printf '\nRTL9210 Health Monitor\n'
     printf '  Disk             %s (%s bytes)\n' "$disk" "$EXPECTED_SIZE"
     printf '  Volume           mounted and identity-verified\n'
-    printf '  APFS used/free   %s / %s bytes\n' "$used" "$free"
+    printf '  %-16s %s / %s bytes\n' "$usage_label" "$used" "$free"
     tm_state=$(time_machine_state)
     printf '  Time Machine     %s\n' "$tm_state"
     if [[ -L "$ROOT/latest" ]]; then
@@ -367,7 +391,7 @@ show_setup_candidates() {
 run_setup() {
     local supplied_disk="" supplied_volume="" preconfirmed=0 replace_confirmed=0
     local disk volume info protocol whole media size upper_media volume_info
-    local mount volume_uuid store disk_name answer
+    local mount volume_uuid disk_name answer
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -408,7 +432,7 @@ run_setup() {
     else
         show_setup_candidates
         read -r -p 'Enter the exact RTL9210 device node shown above: ' disk
-        read -r -p 'Enter one mounted APFS volume path on that disk: ' volume
+        read -r -p 'Enter one mounted APFS or NTFS volume path on that disk: ' volume
     fi
     [[ "$disk" =~ ^/dev/disk[0-9]+$ ]] || die "invalid physical disk path"
 
@@ -430,14 +454,12 @@ run_setup() {
         die "selected volume is unavailable"
     mount=$(plist_stdin_value "$volume_info" MountPoint 2>/dev/null || true)
     volume_uuid=$(plist_stdin_value "$volume_info" VolumeUUID 2>/dev/null || true)
-    store=$(plist_stdin_value "$volume_info" APFSPhysicalStores.0.APFSPhysicalStore \
-        2>/dev/null || true)
     disk_name=${disk#/dev/}
     [[ "$mount" == "$volume" && "$mount" == /Volumes/* ]] ||
         die "volume path is not an active /Volumes mount"
     [[ "$volume_uuid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] ||
-        die "selected APFS volume has no valid volume UUID"
-    [[ "$store" == "$disk_name"s* ]] ||
+        die "selected volume has no valid volume UUID"
+    volume_backed_by_disk "$volume_info" "$disk_name" ||
         die "selected volume is not backed by the selected physical disk"
 
     EXPECTED_MEDIA_NAME=$media
