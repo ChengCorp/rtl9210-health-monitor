@@ -488,7 +488,7 @@ run_setup() {
     ln -sfn "runs/${LAST_RUN_DIR##*/}" "$ROOT/latest"
 
     printf '\n✓ Enrollment and baseline health read complete\n'
-    printf '  Local profile: config/device.plist (gitignored, mode 600)\n'
+    printf '  Local profile: %s (mode 600)\n' "${CONFIG_PATH#"$ROOT"/}"
     printf '  Private run:   runs/%s\n\n' "${LAST_RUN_DIR##*/}"
 }
 
