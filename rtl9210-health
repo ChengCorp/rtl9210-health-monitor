@@ -67,8 +67,27 @@ validate_profile() {
         die "invalid nvme_serial in device profile"
 }
 
+validate_config_location() {
+    local config_dir owner permissions
+    config_dir=$(/usr/bin/dirname "$CONFIG_PATH")
+    [[ ! -L "$config_dir" ]] || die "refusing a symlinked config directory: $config_dir"
+    if [[ -e "$config_dir" ]]; then
+        [[ -d "$config_dir" ]] || die "config path is not a directory: $config_dir"
+        owner=$(/usr/bin/stat -f '%u' "$config_dir")
+        [[ "$owner" == "$EUID" ]] ||
+            die "config directory is not owned by the current user: $config_dir"
+        permissions=$(/usr/bin/stat -f '%Lp' "$config_dir")
+        [[ "$permissions" =~ ^[0-7]{3,4}$ ]] ||
+            die "could not validate config directory permissions"
+        (( (8#$permissions & 8#022) == 0 )) ||
+            die "config directory must not be group- or world-writable: $config_dir"
+    fi
+    [[ ! -L "$CONFIG_PATH" ]] || die "refusing a symlinked device profile"
+}
+
 load_profile() {
     local permissions
+    validate_config_location
     [[ -f "$CONFIG_PATH" ]] ||
         die "no enrolled device profile; run ./rtl9210-health setup"
     [[ ! -L "$CONFIG_PATH" ]] || die "refusing a symlinked device profile"
@@ -355,7 +374,11 @@ write_profile() {
     enrolled_nvme_serial=$(private_value "$enrollment" nvme_serial)
 
     config_dir=$(/usr/bin/dirname "$CONFIG_PATH")
-    mkdir -p "$config_dir"
+    validate_config_location
+    if [[ ! -d "$config_dir" ]]; then
+        (umask 077 && mkdir -p "$config_dir")
+        validate_config_location
+    fi
     temp=$(/usr/bin/mktemp "$config_dir/.device.plist.XXXXXX")
     /usr/bin/plutil -create xml1 "$temp"
     /usr/bin/plutil -insert media_name -string "$EXPECTED_MEDIA_NAME" "$temp"
@@ -416,8 +439,8 @@ run_setup() {
     fi
 
     [[ $EUID -ne 0 ]] || die "run this front door as your normal user, not sudo"
+    validate_config_location
     require_time_machine_idle
-    [[ ! -L "$CONFIG_PATH" ]] || die "refusing a symlinked device profile"
 
     if [[ -e "$CONFIG_PATH" ]]; then
         if [[ $replace_confirmed -eq 0 ]]; then
